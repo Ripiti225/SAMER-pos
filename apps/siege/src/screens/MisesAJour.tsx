@@ -7,6 +7,7 @@ import { dateHeure } from '../periode';
 import { restoChoisi, useRestaurants, type FiltreResto } from '../restaurants';
 import {
   actionsPossibles,
+  apercuNotes,
   libelleEvenement,
   LIBELLE_STATUT,
   resumeDetail,
@@ -185,7 +186,7 @@ export function MisesAJour({ siege, filtre, onFiltre }: { siege: Siege; filtre: 
                           )}
                         </td>
                         <td className="max-w-[320px] px-3 py-3">
-                          <p className="whitespace-pre-line text-xs text-doux">{v.notes || '—'}</p>
+                          <NotesVersion notes={v.notes} />
                           {nouvelles.length > 0 && (
                             <p className="mt-1 text-xs text-faible">
                               {nouvelles.length} migration(s) de base{v.migrations?.retrocompatibles === false && ' · ⚠ non rétrocompatible'}
@@ -306,6 +307,24 @@ export function MisesAJour({ siege, filtre, onFiltre }: { siege: Siege; filtre: 
 }
 
 /** Une carte de réglages par site. Les changements ne partent qu'au clic sur « Enregistrer ». */
+/** Note de version repliée sur sa première ligne ; un clic l'ouvre, un autre la referme. */
+function NotesVersion({ notes }: { notes: string }) {
+  const n = apercuNotes(notes);
+  if (!n.repliable) return <p className="text-xs text-doux">{n.apercu}</p>;
+  return (
+    <details className="group text-xs text-doux">
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        <span className="group-open:hidden">{n.apercu} </span>
+        <span className="font-semibold text-encre underline underline-offset-2">
+          <span className="group-open:hidden">Voir tout</span>
+          <span className="hidden group-open:inline">Masquer</span>
+        </span>
+      </summary>
+      <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-line">{n.complet}</p>
+    </details>
+  );
+}
+
 function ReglagesSite({
   site,
   nom,
