@@ -21,6 +21,18 @@ export const SEUIL_VERT_MS = 15 * MIN;
 export const SEUIL_ROUGE_MS = 24 * HEURE;
 /** Écart d'horloge site/cloud au-delà duquel on le signale. */
 export const SEUIL_HORLOGE_MS = 5 * MIN;
+/**
+ * Disque du poste (panne du 29/11/2026 : 0 octet libre, la caisse ne
+ * démarrait plus). Orange quand il faut s'en occuper, rouge quand la caisse
+ * peut s'arrêter d'un moment à l'autre. Mesuré par la mise à jour à distance :
+ * un site sans ce mécanisme n'envoie rien et n'est pas alerté.
+ */
+export const SEUIL_DISQUE_ORANGE_MO = 5 * 1024;
+export const SEUIL_DISQUE_ROUGE_MO = 1024;
+
+function goLibres(mo: number): string {
+  return `${(Math.round((mo / 1024) * 10) / 10).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`;
+}
 
 /** Ligne de `siege_sante_sites()` (migration 20261021010000_sante_sites). */
 export interface SanteBrute {
@@ -209,6 +221,19 @@ export function evaluerSite(site: Pick<SiteSante, 'enrole' | 'sante'>, maintenan
     resume = ageDescente === null
       ? 'Aucune descente du catalogue appliquée sur le site : paiement en points bloqué.'
       : `Le catalogue ne descend plus depuis ${duree(ageDescente)} : paiement en points bloqué sur le site.`;
+  }
+
+  // Disque presque plein : il ne prend la place que d'un problème moins grave.
+  const libreMo = s?.maj_espace_libre_mo ?? null;
+  if (libreMo !== null) {
+    const c: CouleurSante | null =
+      libreMo < SEUIL_DISQUE_ROUGE_MO ? 'rouge' : libreMo < SEUIL_DISQUE_ORANGE_MO ? 'orange' : null;
+    if (c && RANG[c] > RANG[couleur]) {
+      couleur = c;
+      resume = c === 'rouge'
+        ? `Plus de place sur le disque du POS (${goLibres(libreMo)} libres) : la caisse peut s’arrêter. Intervenir sur le poste.`
+        : `Disque du POS presque plein : ${goLibres(libreMo)} libres. Libérer de la place avant la panne.`;
+    }
   }
 
   return { ...base, couleur, resume };

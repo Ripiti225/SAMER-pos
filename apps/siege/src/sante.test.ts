@@ -77,6 +77,30 @@ describe('couleur d’un site', () => {
   });
 });
 
+describe('disque du poste presque plein (panne du 29/11/2026)', () => {
+  it('orange sous 5 Go libres, rouge sous 1 Go, avec l’espace restant en Go', () => {
+    expect(evaluer({ maj_espace_libre_mo: 40_000 }).couleur).toBe('vert');
+
+    const bas = evaluer({ maj_espace_libre_mo: 3_300 });
+    expect(bas.couleur).toBe('orange');
+    expect(bas.resume).toContain('3,2 Go');
+
+    const plein = evaluer({ maj_espace_libre_mo: 300 });
+    expect(plein.couleur).toBe('rouge');
+    expect(plein.resume).toContain('disque');
+  });
+
+  it('un site sans mesure du disque (pas de mise à jour à distance) n’est pas alerté', () => {
+    expect(evaluer({ maj_espace_libre_mo: null }).couleur).toBe('vert');
+  });
+
+  it('ne masque pas une panne plus grave : des ventes bloquées gardent leur message', () => {
+    const r = evaluer({ maj_espace_libre_mo: 3_300, lignes_en_attente: 2, plus_ancienne_en_attente: avant(30 * 60) });
+    expect(r.couleur).toBe('rouge');
+    expect(r.resume).toContain('ligne(s) bloquée(s)');
+  });
+});
+
 describe('règle des 24 h du paiement en points', () => {
   it('suit la dernière descente APPLIQUÉE par le site, pas le dernier contact', () => {
     // Le site parle (montée OK) mais n'applique plus la descente depuis 25 h.
