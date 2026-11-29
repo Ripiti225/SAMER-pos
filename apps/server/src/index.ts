@@ -3,6 +3,7 @@ import { construireApp } from './app.js';
 import { moteurSync } from './modules/sync/moteur.js';
 import { samtracklyConfigure, synchroniserEquipe } from './modules/equipe/sync-samtrackly.js';
 import { enregistrerIncident } from './modules/sante/incidents.js';
+import { demarrerSurveillanceDisque } from './modules/sante/disque.js';
 import { etatMode } from './modules/maj/mode.js';
 import { INTERVALLE_CONSULTATION_MS } from './modules/maj/config.js';
 import { moteurMajDuSite } from './modules/maj/moteur.js';
@@ -61,6 +62,10 @@ function demarrerTachesDeFond(): void {
   // Pointeuse Hikvision : lue toutes les 20 s si une adresse est réglée
   // (Réglages › Pointeuse). Sans adresse, la boucle ne fait rien.
   demarrerPointeuse(() => app.diffuser('pointage'), app.log);
+
+  // Disque : nettoyage quotidien de %TEMP% et alerte avant qu'il soit plein
+  // (panne du 29/11/2026, 76 Go laissés par un autre programme).
+  demarrerSurveillanceDisque(enregistrerIncident, app.log);
 
   // Synchro automatique de l'équipe depuis SamerTrackly (si clé configurée) :
   // au démarrage puis à intervalle régulier, quand la caisse est en ligne.
