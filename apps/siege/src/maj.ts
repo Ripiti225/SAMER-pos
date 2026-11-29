@@ -125,3 +125,28 @@ export function resumeDetail(detail: Record<string, unknown> | null | undefined)
 export function versionsEpinglables(versions: VersionMaj[]): VersionMaj[] {
   return versions.filter((v) => (v.statut === 'PILOTE' || v.statut === 'GENERALE') && !v.fichiers_purges_le);
 }
+
+/** Longueur de l'aperçu d'une note dans le tableau des versions. */
+const APERCU_NOTES_MAX = 80;
+
+export interface ApercuNotes {
+  /** Ce qui s'affiche replié : la première ligne, coupée si trop longue. */
+  apercu: string;
+  complet: string;
+  /** Faux quand l'aperçu dit déjà tout : pas de bouton « Voir tout ». */
+  repliable: boolean;
+}
+
+/**
+ * Les notes de version font souvent plusieurs paragraphes : affichées en
+ * entier, elles étiraient chaque ligne du tableau. On n'en montre que la
+ * première ligne, le reste se déplie au clic.
+ */
+export function apercuNotes(notes: string | null | undefined): ApercuNotes {
+  const complet = (notes ?? '').trim();
+  if (!complet) return { apercu: '—', complet: '—', repliable: false };
+  const premiere = complet.split('\n')[0]!.trim();
+  const coupee = premiere.length > APERCU_NOTES_MAX;
+  const apercu = coupee ? `${premiere.slice(0, APERCU_NOTES_MAX).trimEnd()}…` : premiere;
+  return { apercu, complet, repliable: coupee || complet !== premiere };
+}
