@@ -18,6 +18,17 @@ nodeLinker: hoisted
 # relancer `pnpm install` pour la propager aux apps.
 injectWorkspacePackages: true
 
+# Pas de vérification des dépendances avant `pnpm <script>`. Avec pnpm 11,
+# `pnpm db:migrate` et `pnpm dev` (lancés par demarrer-pos.bat) déclenchent un
+# `pnpm install` dès que les dates des package.json bougent, ce qui arrive après
+# chaque copie depuis la clé. Sur un poste de restaurant, cet install peut
+# échouer (pas d'internet, cache pnpm absent, disque plein) et, s'il échoue, la
+# caisse ne démarre pas — voire node_modules\.bin est perdu en route. Vécu le
+# 29/11/2026 : « [ERR_SQLITE_ERROR] disk I/O error » au démarrage.
+# node_modules arrive tout prêt avec l'image de déploiement ; une vraie
+# réinstallation se fait à la main (`pnpm install`, preparer-app.ps1).
+verifyDepsBeforeRun: false
+
 allowBuilds:
   argon2: true
   electron: true
