@@ -89,9 +89,10 @@ interface EtatCaisse {
 
   poserSession: (s: SessionInfo | null) => void;
   /**
-   * Session relue sans nouvelle connexion (démarrage de l'onglet, identité du
-   * restaurant changée) : on reste sur l'écran où l'on était, si c'est la même
-   * personne. Seule une vraie connexion part de l'écran du rôle.
+   * Session relue sans nouvelle connexion (rechargement de l'onglet, identité
+   * du restaurant changée) : on reste sur l'écran où l'on était, si c'est la
+   * même personne. Seule une vraie connexion part de l'écran du rôle. App
+   * rouverte (aucune note de reprise) : la caisse s'ouvre VERROUILLÉE.
    */
   reprendreSession: (s: SessionInfo) => void;
   /** Met à jour permissions/utilisateur en direct (WebSocket) sans changer d'écran. */
@@ -123,7 +124,16 @@ export const useCaisse = create<EtatCaisse>((set, get) => ({
   },
   reprendreSession: (session) => {
     const reprise = lireReprise();
-    if (!reprise || reprise.utilisateur_id !== session.utilisateur.id) {
+    // Aucune note de reprise = nouvelle fenêtre (l'app a été fermée puis
+    // rouverte), pas un rechargement : seul le cookie a survécu. On n'entre pas
+    // tout seul sur le compte resté ouvert — le verrou demande son PIN, ou
+    // « Se déconnecter » pour qu'un autre prenne la caisse.
+    if (!reprise) {
+      get().poserSession(session);
+      set({ verrouille: true });
+      return;
+    }
+    if (reprise.utilisateur_id !== session.utilisateur.id) {
       get().poserSession(session);
       return;
     }

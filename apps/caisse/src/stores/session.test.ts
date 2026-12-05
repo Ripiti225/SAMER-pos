@@ -70,6 +70,24 @@ describe('un gérant en caisse reste en caisse', () => {
     expect(caisse.getState().ecran).toBe('supervision');
   });
 
+  it('l’app fermée puis rouverte ne rentre pas toute seule : la caisse est verrouillée', async () => {
+    const caisse = await charger();
+    // Nouvelle fenêtre : le sessionStorage est vide, seul le cookie a survécu.
+    caisse.getState().reprendreSession(session('caissier', false));
+    expect(caisse.getState().session).not.toBeNull();
+    expect(caisse.getState().verrouille).toBe(true);
+  });
+
+  it('un simple rechargement de la page ne verrouille pas', async () => {
+    const caisse = await charger();
+    caisse.getState().poserSession(session('caissier', false));
+    const note = new Map(stockage);
+    caisse.setState({ session: null });
+    note.forEach((v, k) => stockage.set(k, v));
+    caisse.getState().reprendreSession(session('caissier', false));
+    expect(caisse.getState().verrouille).toBe(false);
+  });
+
   it('une autre personne sur le même onglet repart de son propre écran', async () => {
     const caisse = await charger();
     caisse.getState().poserSession(session('proprio', true));

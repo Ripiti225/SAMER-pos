@@ -86,6 +86,9 @@ export function Supervision() {
           <span className="truncate text-lg font-bold text-marque-fonce sm:text-xl">{session?.restaurant.nom}</span>
         </div>
 
+        {/* « Déconnexion » HORS de la barre qui défile : un nom long la
+            poussait hors de l'écran (même correction qu'à l'accueil caissier). */}
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <div className="flex min-w-0 items-center gap-2 overflow-x-auto sm:gap-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex-none">
           <PiluleSync />
           {/* Bascule clair/sombre : réglage du POSTE (§ 8), comme en caisse. */}
@@ -98,17 +101,20 @@ export function Supervision() {
             {mode === 'sombre' ? <IconSun size={18} /> : <IconMoon size={18} />}
             <span className="hidden xl:inline">{mode === 'sombre' ? 'Clair' : 'Sombre'}</span>
           </button>
-          <div className="mx-1 hidden text-right sm:block">
-            <div className="text-sm font-bold leading-tight text-fort">{session?.utilisateur.nom_complet}</div>
-            <div className="text-[10px] uppercase tracking-wider text-doux">{roleLabel}</div>
+          <div className="mx-1 hidden max-w-[11rem] text-right sm:block" title={session?.utilisateur.nom_complet}>
+            <div className="truncate text-sm font-bold leading-tight text-fort">{session?.utilisateur.nom_complet}</div>
+            <div className="truncate text-[10px] uppercase tracking-wider text-doux">{roleLabel}</div>
           </div>
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-marque-tint text-sm font-bold text-marque-fonce">
             {initiales(session?.utilisateur.nom_complet ?? '')}
           </div>
+        </div>
           <button
             type="button"
             onClick={seDeconnecter}
-            className="flex items-center gap-2 rounded-[13px] bg-alerte/10 px-3 py-2 font-semibold text-alerte transition hover:bg-alerte/20 sm:px-4"
+            title="Déconnexion"
+            aria-label="Déconnexion"
+            className="flex flex-none items-center gap-2 rounded-[13px] bg-alerte/10 px-3 py-2 font-semibold text-alerte transition hover:bg-alerte/20 sm:px-4"
           >
             <IconLogout size={18} />
             <span className="hidden xl:inline">Déconnexion</span>
