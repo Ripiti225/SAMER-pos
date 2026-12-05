@@ -36,6 +36,7 @@ import {
   type ServiceCloud,
 } from '../_shared/samtrackly-shift.ts';
 import {
+  agentsPayes,
   construireDepenses,
   construirePresences,
   type DepenseDetail,
@@ -339,10 +340,13 @@ async function transfererService(
     heureFin: ligneShift.heure_fin,
   };
 
-  const fichesRH = await resoudreEquipeRH(
-    admin,
-    equipe.map((e) => e.utilisateur_id).filter((x): x is string => !!x),
-  );
+  // L'équipe pointée ET toute personne payée pendant le shift (même hors
+  // équipe : paie de la veille, journée réglée à la clôture…).
+  const concernes = [...new Set([
+    ...equipe.map((e) => e.utilisateur_id),
+    ...agentsPayes(depenses),
+  ])].filter((x): x is string => !!x);
+  const fichesRH = await resoudreEquipeRH(admin, concernes);
   const lignesDepenses = construireDepenses(depenses, ctxDetail);
   const lignesPresences = construirePresences(equipe, depenses, fichesRH, ctxDetail);
 
@@ -359,9 +363,7 @@ async function transfererService(
   // Qui n'a pas pu être inscrit en présence, faute de fiche RH. On le NOTE :
   // sans ça, la journée de travail et la paie de cette personne disparaissent
   // en silence, puisque le service est marqué transféré et jamais rejoué.
-  const ignores = equipe
-    .map((e) => e.utilisateur_id)
-    .filter((id): id is string => !!id && !fichesRH.has(id));
+  const ignores = concernes.filter((id) => !fichesRH.has(id));
 
   // ── Inventaire ────────────────────────────────────────────────────────────
   // Bonus du shift, pas une condition : si rien n'a jamais été compté pour ce

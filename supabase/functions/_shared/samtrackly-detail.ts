@@ -185,5 +185,45 @@ export function construirePresences(
       date: ctx.date,
     });
   }
+
+  // Payé pendant ce shift sans être pointé dans son équipe (paie de la veille,
+  // journée réglée à la clôture, équipe vide…). Sans cette ligne, la paie
+  // n'arrivait jamais dans SamerTrackly (bug corrigé le 05/12/2026).
+  // Heures du shift : on ne sait pas quand la personne a travaillé.
+  const inscrits = new Set((equipe || []).map((m) => m?.utilisateur_id).filter(Boolean));
+  for (const [posId, paye] of paieParAgent) {
+    if (inscrits.has(posId)) continue;
+    const fiche = fichesRH.get(posId);
+    if (!fiche) continue; // inconnu de la RH — voir le commentaire ci-dessus
+    lignes.push({
+      point_id: ctx.pointId,
+      restaurant_id: ctx.restaurantId,
+      caissier_id: ctx.caissierId,
+      travailleur_id: fiche.travailleurId,
+      travailleur_nom: fiche.nom,
+      statut: 'Présent',
+      paye,
+      shift_nom: '',
+      heure_debut: ctx.heureDebut ?? '',
+      heure_fin: ctx.heureFin ?? '',
+      pointe_arrivee: null,
+      pointe_depart: null,
+      date: ctx.date,
+    });
+  }
   return lignes;
+}
+
+/**
+ * Les personnes (id POS) à qui ce shift a versé un salaire ou un encouragement,
+ * lignes effacées exclues. Le pont cherche aussi LEUR fiche RH, pas seulement
+ * celle des membres de l'équipe.
+ */
+export function agentsPayes(depenses: DepenseDetail[] | null | undefined): string[] {
+  const ids = new Set<string>();
+  for (const d of depenses || []) {
+    if (!vivante(d) || !(SALAIRES as readonly string[]).includes(cat(d)) || !d.agent_id) continue;
+    ids.add(d.agent_id);
+  }
+  return [...ids];
 }

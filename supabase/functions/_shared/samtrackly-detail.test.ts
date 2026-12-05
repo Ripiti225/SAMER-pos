@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { construireDepenses, construirePresences } from './samtrackly-detail.ts';
+import { agentsPayes, construireDepenses, construirePresences } from './samtrackly-detail.ts';
 
 const DEPENSES = [
   { id: 'd1', categorie: 'MARCHE', libelle: 'Poulet', montant: 7_000, agent_id: null, supprime: false },
@@ -200,8 +200,69 @@ describe('construirePresences — qui était là, et combien il a touché', () =
     assert.equal(lignes[0].pointe_depart, null);
   });
 
-  test('une équipe vide ne casse rien', () => {
-    assert.deepEqual(construirePresences([], DEPENSES, RH, CTX), []);
-    assert.deepEqual(construirePresences(null, DEPENSES, RH, CTX), []);
+  test('une équipe vide ne casse rien : seules les personnes payées apparaissent', () => {
+    // Avant le 05/12/2026, une équipe vide donnait 0 présence et la paie de
+    // Flora (6 000) disparaissait en silence.
+    for (const equipe of [[], null]) {
+      const lignes = construirePresences(equipe, DEPENSES, RH, CTX);
+      assert.deepEqual(lignes.map(l => [l.travailleur_nom, l.paye]), [['Flora', 6_000]]);
+    }
+  });
+});
+
+describe('construirePresences — payé pendant le shift sans être pointé dans son équipe', () => {
+  // Cas réel : 7E, 04/12/2026, shift de Flora — 6 salaires, 2 personnes pointées,
+  // 4 paies (14 500 F) jetées par le pont.
+  const RH_ETENDU = new Map([
+    ...RH,
+    ['pos-bazie', { travailleurId: 'trav-bazie', nom: 'Bazie' }],
+  ]);
+  const PAIES_HORS_EQUIPE = [
+    ...DEPENSES,
+    { id: 'p1', categorie: 'SALAIRES', libelle: 'Journée', montant: 5_000, agent_id: 'pos-bazie', supprime: false },
+    { id: 'p2', categorie: 'ENCOURAGEMENTS', libelle: 'Rush', montant: 500, agent_id: 'pos-bazie', supprime: false },
+  ];
+
+  test('une présence pour la personne payée hors équipe, avec sa paie et les heures du shift', () => {
+    const bazie = construirePresences(EQUIPE, PAIES_HORS_EQUIPE, RH_ETENDU, CTX)
+      .find(l => l.travailleur_id === 'trav-bazie');
+    assert.ok(bazie, 'Bazie doit avoir une présence');
+    assert.equal(bazie.paye, 5_500);
+    assert.equal(bazie.statut, 'Présent');
+    assert.equal(bazie.caissier_id, 'user-st');
+    assert.equal(bazie.heure_debut, '16:00');
+    assert.equal(bazie.heure_fin, '01:30');
+    assert.equal(bazie.pointe_arrivee, null);
+    assert.equal(bazie.pointe_depart, null);
+    assert.equal(bazie.date, '2026-08-17');
+  });
+
+  test('un membre de l’équipe payé n’a qu’une seule ligne', () => {
+    const lignes = construirePresences(EQUIPE, PAIES_HORS_EQUIPE, RH_ETENDU, CTX);
+    assert.equal(lignes.filter(l => l.travailleur_id === 'trav-flora').length, 1);
+    assert.deepEqual(lignes.map(l => l.travailleur_nom).sort(), ['Adama', 'Bazie', 'Flora']);
+  });
+
+  test('payé sans fiche RH : aucune présence (la clé étrangère bloquerait tout le shift)', () => {
+    const dep = [{ id: 'p3', categorie: 'SALAIRES', libelle: 'Journée', montant: 3_000, agent_id: 'pos-sans-fiche', supprime: false }];
+    assert.deepEqual(construirePresences([], dep, RH_ETENDU, CTX), []);
+  });
+
+  test('une paie effacée d’une personne hors équipe ne crée rien', () => {
+    const dep = [{ id: 'p4', categorie: 'SALAIRES', libelle: 'Erreur', montant: 9_000, agent_id: 'pos-bazie', supprime: true }];
+    assert.deepEqual(construirePresences([], dep, RH_ETENDU, CTX), []);
+  });
+});
+
+describe('agentsPayes — à qui le shift a versé un salaire ou un encouragement', () => {
+  test('agents des paies vivantes, sans doublon, achats exclus', () => {
+    const dep = [
+      ...DEPENSES,
+      { id: 'p5', categorie: 'SALAIRES', libelle: 'Journée', montant: 2_000, agent_id: 'pos-bazie', supprime: false },
+      { id: 'p6', categorie: 'SALAIRES', libelle: 'Erreur', montant: 2_000, agent_id: 'pos-efface', supprime: true },
+      { id: 'p7', categorie: 'MARCHE', libelle: 'Poulet', montant: 2_000, agent_id: 'pos-acheteur', supprime: false },
+    ];
+    assert.deepEqual(agentsPayes(dep).sort(), ['pos-bazie', 'pos-flora']);
+    assert.deepEqual(agentsPayes(null), []);
   });
 });
