@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LIBELLES_CATEGORIES_INVENTAIRE } from '@pos/shared';
 import { appelSiege, ErreurSiege, type Siege } from '../api';
@@ -18,6 +18,11 @@ interface Produit {
 interface Recette { id: string; produit_id: string; article_id: string; quantite: number | string }
 interface Article { id: string; nom: string; actif: boolean }
 interface CatalogueInventaire { produits: Produit[]; recettes: Recette[]; articles: Article[] }
+interface EtatOrdre {
+  statut: 'EN_ATTENTE' | 'EXECUTE' | 'ECHEC' | 'EXPIRE';
+  erreur: string | null;
+  resultat: { produits?: number; recettes?: number } | null;
+}
 
 const derive = (role: string) => role === 'ENTREE' || role === 'AUTO_ENT' || role === 'DARINA' || role.startsWith('TOTAL');
 const categories = Object.entries(LIBELLES_CATEGORIES_INVENTAIRE);
@@ -44,6 +49,7 @@ export function RecettesInventaire({ siege, filtre }: { siege: Siege; filtre: Fi
   const [articleId, setArticleId] = useState('');
   const [quantite, setQuantite] = useState('1');
   const [message, setMessage] = useState<{ texte: string; ok?: boolean } | null>(null);
+  const [envoi, setEnvoi] = useState<{ restaurantId: string; ordreId: string } | null>(null);
 
   const { data, isPending, error } = useQuery({
     queryKey: ['inventaire_catalogue_siege', restaurantId],
@@ -83,6 +89,26 @@ export function RecettesInventaire({ siege, filtre }: { siege: Siege; filtre: Fi
     },
     onError: (e: Error) => setMessage({ texte: e instanceof ErreurSiege ? e.message : 'Enregistrement impossible' }),
   });
+
+  // Envoi à distance : le siège pose un ordre, la caisse l'exécute à son
+  // prochain cycle (30 s) — même code que son bouton « Envoyer les produits
+  // existants au siège ». On suit l'ordre jusqu'à sa réponse.
+  const demanderEnvoi = useMutation({
+    mutationFn: () => appelSiege<{ ordre_id: string }>('inventaire_publier_demander', { restaurant_id: restaurantId }),
+    onSuccess: (r) => { setMessage(null); setEnvoi({ restaurantId, ordreId: r.ordre_id }); },
+    onError: (e: Error) => setMessage({ texte: e instanceof ErreurSiege ? e.message : 'Demande impossible' }),
+  });
+  const ordreId = envoi?.restaurantId === restaurantId ? envoi.ordreId : '';
+  const suiviEnvoi = useQuery({
+    queryKey: ['ordre_etat', ordreId],
+    queryFn: () => appelSiege<{ ordre: EtatOrdre }>('ordre_etat', { id: ordreId }),
+    enabled: !!ordreId,
+    refetchInterval: (q) => (q.state.data?.ordre.statut === 'EN_ATTENTE' || !q.state.data ? 3000 : false),
+  });
+  const etatEnvoi = ordreId ? suiviEnvoi.data?.ordre : undefined;
+  useEffect(() => {
+    if (etatEnvoi?.statut === 'EXECUTE') void qc.invalidateQueries({ queryKey: ['inventaire_catalogue_siege', restaurantId] });
+  }, [etatEnvoi?.statut, qc, restaurantId]);
 
   const prixValide = /^\d+$/.test(prix) && Number.isSafeInteger(Number(prix)) && Number(prix) <= 100_000_000;
   const quantiteValide = Number.isFinite(Number(quantite)) && Number(quantite) > 0 && Number(quantite) <= 1000 &&
@@ -148,6 +174,36 @@ export function RecettesInventaire({ siege, filtre }: { siege: Siege; filtre: Fi
             </div>
           )}
 
+          {!lectureSeule && !braise && (
+            <div className="rounded-jeton border border-filet bg-carte p-4">
+              <h2 className="text-lg font-bold">Produits de la caisse</h2>
+              <p className="mt-1 text-sm text-doux">
+                Demande à la caisse de {restaurant?.nom} d’envoyer au siège les produits d’inventaire et les recettes qu’elle a déjà.
+                Seuls les produits absents du siège sont envoyés : aucun doublon, rien d’écrasé.
+              </p>
+              <button type="button" className={`mt-3 ${produits.length === 0 ? 'btn-accent' : 'btn-blanc'}`}
+                disabled={demanderEnvoi.isPending || etatEnvoi?.statut === 'EN_ATTENTE' || (!!ordreId && !etatEnvoi)}
+                onClick={() => demanderEnvoi.mutate()}>
+                {demanderEnvoi.isPending ? 'Envoi de la demande…' : 'Récupérer les produits de la caisse'}
+              </button>
+              {ordreId && (!etatEnvoi || etatEnvoi.statut === 'EN_ATTENTE') && (
+                <p className="mt-2 text-sm text-attente-txt">
+                  Demande envoyée. La caisse la prend en compte en 30 secondes environ si elle est allumée et connectée.
+                  Si elle est éteinte, elle le fera à son prochain démarrage (dans les 24 h).
+                </p>
+              )}
+              {etatEnvoi?.statut === 'EXECUTE' && (
+                <Info>
+                  La caisse a envoyé {etatEnvoi.resultat?.produits ?? 0} produit(s) et {etatEnvoi.resultat?.recettes ?? 0} recette(s).
+                  {(etatEnvoi.resultat?.produits ?? 0) === 0 && (etatEnvoi.resultat?.recettes ?? 0) === 0 && ' Tout était déjà au siège.'}
+                </Info>
+              )}
+              {(etatEnvoi?.statut === 'ECHEC' || etatEnvoi?.statut === 'EXPIRE') && (
+                <Erreur texte={`La caisse n’a pas pu envoyer ses produits : ${etatEnvoi.erreur ?? 'raison inconnue'}`} />
+              )}
+            </div>
+          )}
+
           <div className="rounded-jeton border border-filet bg-carte p-4">
             <h2 className="mb-2 text-lg font-bold">Produits d’inventaire</h2>
             {produits.length === 0 ? <p className="text-sm text-doux">
@@ -155,8 +211,8 @@ export function RecettesInventaire({ siege, filtre }: { siege: Siege; filtre: Fi
                 <>Les produits déjà présents sur le POS À la Braise ne sont pas encore publiés au cloud. Leur transfert nécessite une validation des produits concernés.</>
               ) : (
                 <>La caisse de ce restaurant peut déjà avoir des produits d’inventaire, mais leur liste n’a pas encore été copiée au siège.
-                  Sur le POS de ce restaurant, ouvrez Administration → Recettes d’inventaire, puis « Envoyer les produits existants au siège ».
-                  Actualisez ensuite cet écran. Ne recréez pas ces produits ici : cela ferait des doublons.</>
+                  Utilisez « Récupérer les produits de la caisse » ci-dessus (ou, sur le POS, Administration → Recettes d’inventaire →
+                  « Envoyer les produits existants au siège »). Ne recréez pas ces produits ici : cela ferait des doublons.</>
               )}
             </p> : (
               <select className="champ" value={produitId} onChange={(e) => { setProduitId(e.target.value); setArticleId(''); }}>
