@@ -105,6 +105,27 @@ export function messageRefus(corps: string): string {
     + (essais !== undefined && /^\d+$/.test(essais) ? ` — encore ${essais} essai(s) avant qu’elle bloque ce poste` : '');
 }
 
+/**
+ * Ce qui a échoué sur le réseau, en clair. « Injoignable » seul mélangeait une
+ * pointeuse éteinte, un serveur web bloqué et une connexion coupée — alors que
+ * le ping, lui, passait (2026-12-06).
+ */
+export function causeReseau(e: unknown): string {
+  const err = e as { name?: string; message?: string; cause?: { code?: string; name?: string; message?: string } };
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+    return `aucune réponse en ${DELAI_MS / 1000} s`;
+  }
+  const code = err?.cause?.code ?? '';
+  const texte = `${err?.cause?.message ?? ''} ${err?.message ?? ''}`;
+  if (code === 'ECONNREFUSED') return 'elle refuse la connexion (port web fermé ou mauvaise adresse)';
+  if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH' || code === 'EHOSTDOWN') return 'adresse introuvable sur le réseau';
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET' || /other side closed|socket/i.test(texte)) {
+    return 'la pointeuse a coupé la connexion';
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'adresse inconnue (vérifiez l’IP saisie)';
+  return code ? `erreur réseau ${code}` : 'erreur réseau';
+}
+
 /** Requête authentifiée : un premier essai pour obtenir le défi, puis la vraie. */
 async function requete(cfg: ConfigPointeuse, methode: string, uri: string, corps?: unknown): Promise<string> {
   const url = cfg.url.replace(/\/+$/, '') + uri;
@@ -115,23 +136,41 @@ async function requete(cfg: ConfigPointeuse, methode: string, uri: string, corps
     headers: {
       ...(corps !== undefined && !multipart ? { 'Content-Type': 'application/json' } : {}),
       ...(auth ? { Authorization: auth } : {}),
+      // Une connexion NEUVE à chaque requête. Node garde sinon les connexions
+      // ouvertes pour les réutiliser ; la pointeuse, qui en accepte peu, ferme
+      // sans prévenir celles qui dorment, et la lecture suivante tombait sur
+      // une connexion morte : « injoignable » alors que le ping passait.
+      Connection: 'close',
     },
     body: multipart ? corps : corps !== undefined ? JSON.stringify(corps) : undefined,
     signal: AbortSignal.timeout(DELAI_MS),
   });
 
+  const echanger = async (): Promise<Response> => {
+    const premiere = await fetch(url, init());
+    if (premiere.status !== 401) return premiere;
+    const defi = premiere.headers.get('www-authenticate');
+    await premiere.arrayBuffer().catch(() => undefined);
+    if (!defi || !/digest/i.test(defi)) throw new ErreurPointeuse('La pointeuse refuse la connexion (authentification inconnue)');
+    return fetch(url, init(enteteDigest(cfg, methode, uri, lireDefi(defi))));
+  };
+
   let rep: Response;
   try {
-    rep = await fetch(url, init());
-    if (rep.status === 401) {
-      const defi = rep.headers.get('www-authenticate');
-      await rep.arrayBuffer().catch(() => undefined);
-      if (!defi || !/digest/i.test(defi)) throw new ErreurPointeuse('La pointeuse refuse la connexion (authentification inconnue)');
-      rep = await fetch(url, init(enteteDigest(cfg, methode, uri, lireDefi(defi))));
+    try {
+      rep = await echanger();
+    } catch (e) {
+      // Connexion coupée ou refusée : un second essai tout de suite, avant de
+      // déclarer la pointeuse injoignable. Pas après un délai dépassé (elle ne
+      // répond pas : 10 s de plus n'y changeraient rien), ni après un refus
+      // d'identifiants — celui-là n'est jamais retenté (voir ErreurAuthPointeuse).
+      if (e instanceof ErreurPointeuse || causeReseau(e).startsWith('aucune réponse')) throw e;
+      await new Promise((ok) => setTimeout(ok, 500));
+      rep = await echanger();
     }
   } catch (e) {
     if (e instanceof ErreurPointeuse) throw e;
-    throw new ErreurPointeuse(`Pointeuse injoignable à ${cfg.url} — vérifiez qu'elle est allumée et sur le même réseau`);
+    throw new ErreurPointeuse(`Pointeuse injoignable à ${cfg.url} : ${causeReseau(e)}`);
   }
 
   const texte = await rep.text();
