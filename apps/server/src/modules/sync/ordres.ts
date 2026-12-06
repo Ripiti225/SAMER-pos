@@ -1,7 +1,7 @@
 /**
  * Exécution des ORDRES du siège (canal cloud → site).
  *
- * Deux ordres : `RASER_SEQUENCE` et `REINIT_PIN` (plus bas).
+ * Trois ordres : `RASER_SEQUENCE`, `REINIT_PIN` et `PUBLIER_INVENTAIRE` (plus bas).
  *
  * `RASER_SEQUENCE` emprunte exactement le
  * même chemin que le gérant devant sa caisse — `raserSequence()` est partagée —
@@ -28,6 +28,8 @@ import { db } from '../../db/client.js';
 import { actionsRecues, sequencesCaisse, utilisateurs } from '../../db/schema/index.js';
 import { raserSequence } from '../services/sequences.js';
 import { nomDuRole, poserCodeTemporaire } from '../equipe/service.js';
+import { journaliser } from '../audit/audit.js';
+import { publierInventaireHistorique } from '../inventaire/publication-cloud.js';
 import type { OrdreSiege } from './cloud-client.js';
 
 /** Ce que le site renvoie au siège pour un ordre traité. */
@@ -45,7 +47,7 @@ export interface EffetsOrdre {
   deconnecter: (utilisateurId: string) => void;
 }
 
-const TYPES_CONNUS = ['RASER_SEQUENCE', 'REINIT_PIN'];
+const TYPES_CONNUS = ['RASER_SEQUENCE', 'REINIT_PIN', 'PUBLIER_INVENTAIRE'];
 
 /**
  * Réserve l'ordre. `false` = déjà traité, ne rien faire.
@@ -72,6 +74,7 @@ export async function executerOrdre(ordre: OrdreSiege, effets: EffetsOrdre): Pro
   if (!(await reserver(ordre.id))) return null;
 
   if (ordre.type === 'REINIT_PIN') return reinitialiserPin(ordre, effets);
+  if (ordre.type === 'PUBLIER_INVENTAIRE') return publierInventaire(ordre);
 
   try {
     const sequenceVisee = typeof ordre.params.sequence_id === 'string' ? ordre.params.sequence_id : null;
@@ -156,6 +159,37 @@ async function reinitialiserPin(ordre: OrdreSiege, effets: EffetsOrdre): Promise
     effets.deconnecter(cible.id); // il devra reposer son PIN
 
     return { statut: 'EXECUTE', resultat: { nom: cible.nom, code_expire_le: expire.toISOString() } };
+  } catch (e) {
+    return { statut: 'ECHEC', erreur: e instanceof Error ? e.message : 'Échec inattendu' };
+  }
+}
+
+/**
+ * `PUBLIER_INVENTAIRE` — le siège demande au poste d'envoyer ses produits
+ * d'inventaire et ses recettes au cloud.
+ *
+ * C'est EXACTEMENT le bouton « Envoyer les produits existants au siège » de
+ * Réglages → Recettes d'inventaire (`publierInventaireHistorique`, partagée) :
+ * on n'écrit que les lignes absentes du cloud, un conflit d'identifiant arrête
+ * tout au lieu de créer un doublon, À la Braise reste exclu. Sans ce chemin à
+ * distance, il fallait passer sur chaque caisse pour que le siège puisse lier
+ * un article à un produit.
+ *
+ * Rejouable : un échec (réseau, conflit) se règle en refaisant la demande, les
+ * lignes déjà envoyées ne sont ni renvoyées ni écrasées.
+ */
+async function publierInventaire(ordre: OrdreSiege): Promise<Acquittement> {
+  try {
+    const resultat = await publierInventaireHistorique();
+    if (resultat.produits > 0 || resultat.recettes > 0) {
+      await journaliser(db, {
+        user_id: null, // le demandeur n'a pas de compte sur ce site
+        action: 'MODIF_PARAMETRE',
+        entite: 'produits_inventaire',
+        meta: { publication_siege: resultat, origine: 'SIEGE', demandeur: ordre.demandeur },
+      });
+    }
+    return { statut: 'EXECUTE', resultat };
   } catch (e) {
     return { statut: 'ECHEC', erreur: e instanceof Error ? e.message : 'Échec inattendu' };
   }

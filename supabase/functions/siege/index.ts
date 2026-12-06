@@ -970,6 +970,49 @@ Deno.serve(async (req) => {
         return jsonCors({ id });
       }
 
+      // -- Demander à la caisse d'un restaurant d'envoyer ses produits
+      // -- d'inventaire et ses recettes au cloud. Même chemin que le rasage :
+      // -- un ordre dans la file, que le site exécute à son prochain cycle
+      // -- (30 s) avec le code du bouton « Envoyer les produits existants au
+      // -- siège ». Sans lui, rien à lier ici tant qu'on n'est pas passé sur
+      // -- chaque caisse.
+      case 'inventaire_publier_demander': {
+        exigeAdmin(siege);
+        const restaurantId = corps.restaurant_id;
+        if (!uuidValide(restaurantId)) return jsonCors({ erreur: 'Restaurant invalide' }, 400);
+        const { data: restaurant, error: erreurRestaurant } = await admin.from('restaurants')
+          .select('restaurant_id,nom,marque,code').eq('restaurant_id', restaurantId).eq('actif', true).maybeSingle();
+        if (erreurRestaurant) throw new Error('Vérification du restaurant impossible');
+        if (!restaurant) return jsonCors({ erreur: 'Restaurant introuvable ou inactif' }, 404);
+        if (restaurant.marque === 'A_LA_BRAISE' || restaurant.code === 'ALA_BRAISE') {
+          return jsonCors({ erreur: 'Le transfert de produits À la Braise nécessite une validation particulière' }, 403);
+        }
+
+        // Une demande qui attend encore suffit : on la rend au lieu d'en empiler.
+        const { data: enAttente, error: erreurAttente } = await admin.from('ordres_site')
+          .select('id').eq('restaurant_id', restaurantId).eq('type', 'PUBLIER_INVENTAIRE')
+          .eq('statut', 'EN_ATTENTE').gt('expire_le', new Date().toISOString()).limit(1);
+        if (erreurAttente) throw new Error('Lecture des ordres impossible');
+        if (enAttente && enAttente.length > 0) return jsonCors({ ordre_id: enAttente[0]!.id, deja_en_attente: true });
+
+        const id = crypto.randomUUID();
+        const { error } = await admin.from('ordres_site').insert({
+          id,
+          restaurant_id: restaurantId,
+          type: 'PUBLIER_INVENTAIRE',
+          params: {},
+          demandeur: siege.nomComplet,
+          demandeur_id: siege.userId,
+          // Rien de daté à protéger : on laisse une journée à un poste éteint.
+          expire_le: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+        });
+        if (error) throw new Error(`Création de l’ordre impossible : ${error.message}`);
+        await tracer(admin, siege, 'ORDRE_PUBLIER_INVENTAIRE', {
+          entite: 'ordres_site', entiteId: id, portee: [restaurantId], meta: { restaurant: restaurant.nom },
+        });
+        return jsonCors({ ordre_id: id, deja_en_attente: false });
+      }
+
       // Modification EXCLUSIVEMENT d'une ligne existante d'un seul restaurant.
       // Pas d'upsert : une erreur d'ID ne doit jamais créer un plat ailleurs.
       case 'catalogue_article_modifier': {
@@ -1471,7 +1514,7 @@ Deno.serve(async (req) => {
         if (!uuidValide(id)) return jsonCors({ erreur: 'Ordre non précisé' }, 400);
         const { data, error } = await admin
           .from('ordres_site')
-          .select('id, type, statut, execute_le, expire_le, erreur')
+          .select('id, type, statut, execute_le, expire_le, erreur, resultat')
           .eq('id', id)
           .maybeSingle();
         if (error) throw new Error('Lecture de l’ordre impossible');
