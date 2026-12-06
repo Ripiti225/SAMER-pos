@@ -680,7 +680,15 @@ export function Commande() {
                 est destructif, il ne doit jamais se toucher par erreur en
                 visant l'encaissement. Il ouvre de toute façon une confirmation
                 (PIN manager + motif dès qu'un produit a été tapé). */}
-            <div className={`grid ${livraisonExterne ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
+            {/* Tous sur UNE rangée (Déplacer, Remise, Facture, Vider) : une
+                deuxième ligne mangeait 48 px à la liste des produits. */}
+            <div
+              className={`grid ${
+                { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' }[
+                  (peutDeplacer ? 1 : 0) + (livraisonExterne ? 0 : 1) + 2
+                ]
+              } gap-2 [&>button]:gap-1 [&>button]:px-1 [&>button]:text-[13px]`}
+            >
               {peutDeplacer && (
                 <button type="button" onClick={() => setDeplacement({ commande: true })}
                   disabled={saisie.enAttente || deplacerCommande.isPending}
